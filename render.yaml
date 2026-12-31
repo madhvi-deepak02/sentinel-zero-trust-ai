@@ -17,4 +17,4 @@ services:
     routes:
       - type: rewrite
         source: /api/*
-        destination: https://sentinel-dashboard-api.onrender.com/api/*
+        destination: https://sentinel-dashboard-api-k2qv.onrender.com/api/*
