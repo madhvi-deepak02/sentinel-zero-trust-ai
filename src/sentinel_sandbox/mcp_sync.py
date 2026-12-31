@@ -18,7 +18,7 @@ _CLOSE = object()
 
 
 class SyncMCPClient:
-    def __init__(self, url: str, headers: dict[str, str] | None = None, timeout: float = 30.0) -> None:
+    def __init__(self, url: str, headers: dict[str, str] | None = None, timeout: float = 180.0) -> None:
         self._url = url
         self._headers = headers or {}
         self._timeout = timeout

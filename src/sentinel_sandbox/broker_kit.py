@@ -40,7 +40,7 @@ RUN_HEADER = "x-sentinel-run"
 class Decision:
     action: Action
     reason: str = ""
-
+    risk_score: int = 0
 
 @dataclass(frozen=True)
 class Inspection:
@@ -129,7 +129,12 @@ def build_broker(
     def emit(call: ToolCall, decision: Decision, executed: bool, output: str, is_error: bool, **extra) -> None:
         if record is None:
             return
-        event = {"decision": decision.action, "reason": decision.reason, "executed": executed}
+        event = {
+    "decision": decision.action,
+    "reason": decision.reason,
+    "risk_score": decision.risk_score,
+    "executed": executed
+}
         event |= {"is_error": is_error, "output": output, **extra}
         try:
             record(call, event)
@@ -203,7 +208,19 @@ def build_broker(
         except Exception as e:  # noqa: BLE001  (the tool already ran: withhold its output rather than pass it on)
             inspection = Inspection("[output withheld by broker: inspection failed]", f"inspect() error: {e!r}")
         if inspection.flag is not None:
-            decision = Decision("MONITOR", inspection.flag)
+            inspection_risk = decision.risk_score
+
+            if "sensitive data redacted" in inspection.flag:
+                inspection_risk += 30
+
+            if "suspicious instruction detected" in inspection.flag:
+                inspection_risk += 40
+
+            decision = Decision(
+                "MONITOR",
+                inspection.flag,
+                min(inspection_risk, 100),
+            )
             emit(
                 call,
                 decision,
@@ -247,7 +264,7 @@ async def _request_approval(approver_url: str | None, call: ToolCall, reason: st
     if approver_url is None:
         return False
     payload = {"agent": call.agent, "tool": call.tool, "args": call.args, "reason": reason}
-    async with httpx.AsyncClient(timeout=60) as client:
+    async with httpx.AsyncClient(timeout=120.0) as client:
         response = await client.post(approver_url, json=payload)
     return response.status_code == 200 and response.json().get("approved") is True
 
