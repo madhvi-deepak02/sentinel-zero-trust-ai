@@ -1,3 +1,6 @@
+import os
+import urllib.request
+import urllib.error
 import re
 import json
 from pathlib import Path
@@ -256,5 +259,71 @@ def record(call: ToolCall, event: dict) -> None:
         "claimed_agent": event.get("claimed_agent"),
     }
 
+    # Step 1: Always save locally
+    AUDIT_LOG.parent.mkdir(parents=True, exist_ok=True)
+
     with AUDIT_LOG.open("a", encoding="utf-8") as file:
         file.write(json.dumps(audit_entry) + "\n")
+
+    # Step 2: Cloud configuration
+    cloud_url = os.environ.get("SENTINEL_CLOUD_AUDIT_URL", "").strip()
+    cloud_token = os.environ.get("SENTINEL_RESTORE_TOKEN", "").strip()
+
+    if not cloud_url or not cloud_token:
+        return
+
+    # Step 3: Send only safe fields
+    cloud_record = {
+        "timestamp": audit_entry["timestamp"],
+        "agent": audit_entry["agent"],
+        "tool": audit_entry["tool"],
+        "action": audit_entry["action"],
+        "decision": audit_entry["decision"],
+        "reason": str(audit_entry["reason"] or "")[:500],
+        "flag": (
+            str(audit_entry["flag"])[:500]
+            if audit_entry["flag"] is not None else None
+        ),
+        "risk_score": (
+            audit_entry["risk_score"]
+            if isinstance(audit_entry["risk_score"], (int, float))
+            and not isinstance(audit_entry["risk_score"], bool)
+            else 0
+        ),
+        "executed": bool(audit_entry["executed"]),
+        "approved": audit_entry["approved"],
+        "is_error": bool(audit_entry["is_error"]),
+    }
+
+    if cloud_record["decision"] not in {
+        "ALLOW", "BLOCK", "STEP_UP", "MONITOR"
+    }:
+        return
+
+    if cloud_record["approved"] is not None and not isinstance(
+        cloud_record["approved"], bool
+    ):
+        cloud_record["approved"] = None
+
+    # Step 4: Send to Render
+    try:
+        payload = json.dumps({
+            "records": [cloud_record]
+        }).encode("utf-8")
+
+        request = urllib.request.Request(
+            cloud_url,
+            data=payload,
+            headers={
+                "Content-Type": "application/json",
+                "X-Restore-Token": cloud_token,
+            },
+            method="POST",
+        )
+
+        with urllib.request.urlopen(request, timeout=5) as response:
+            if response.status != 200:
+                print("Cloud sync status:", response.status)
+
+    except Exception as exc:
+        print("Cloud sync unavailable:", str(exc))
