@@ -10,3 +10,4 @@ runs/
 dist/
 audit_logs.jsonl
 *.backup
+audit_logs_backup.jsonl
